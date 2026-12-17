@@ -2,12 +2,13 @@
 
 3D-гра від першої особи в браузері. Одна ніч, одна вулиця: екіпаж евакуації йде розбитим селом по пораненого і має встигнути до світанку.
 
-Версія 0.1, проба: одна повна місія на 5–10 хвилин. Село, люди й події вигадані.
+Версія 0.2: перша з шести місій, 5–10 хвилин. Село, люди й події вигадані.
 
 | | |
 |---|---|
 | ![Перший екран гри](docs/img/title.jpg) | ![Бій на перехресті](docs/img/fight.jpg) |
-| ![Вулиця на світанку](docs/img/dawn.jpg) | ![Мозаїка на зупинці у фіналі](docs/img/mosaic.jpg) |
+| ![Бджоляр](docs/img/crew.jpg) | ![Хата баби Ганни на світанку](docs/img/yard.jpg) |
+| ![«Ластівка» на світанку](docs/img/dawn.jpg) | ![Мозаїка на зупинці у фіналі](docs/img/mosaic.jpg) |
 
 ## Як запустити
 
@@ -31,6 +32,7 @@ npm run dev
 
 ## Що читати далі
 
+- [Сюжет](docs/story.md): уся історія, шість місій, герої, фінал
 - [Що вже зроблено](docs/summary.md): можливості, перевірки, слабкі місця
 - [План](docs/plan.md): з чого продовжити, ідеї для наступних місій
 - [Технології](docs/technologies.md): Three.js, Unreal, Godot, Unity, моделі, голоси, ціни
@@ -38,4 +40,4 @@ npm run dev
 
 ## Чужі складники
 
-[Three.js](https://threejs.org) (ліцензія MIT), шрифти [Geologica](https://fonts.google.com/specimen/Geologica) і [Caveat](https://fonts.google.com/specimen/Caveat) (ліцензія OFL). Моделі, текстури, анімації, звук і музику створює код гри, готових файлів немає.
+Скани поверхонь і речі з [Poly Haven](https://polyhaven.com) (CC0), люди з [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (MIT), [Three.js](https://threejs.org) (MIT). Повний перелік: [docs/credits.md](docs/credits.md).

@@ -5,7 +5,7 @@
     <title>Удосвіта</title>
     <meta
       name="claude:search"
-      content="Удосвіта: 3D-гра від першої особи в браузері, проба однієї місії. Нічне вигадане село, екіпаж евакуації йде вулицею по пораненого: автомат, гранати, стіни, що розлітаються по цеглині, двоє побратимів поруч і фінал на світанку. Керування мишею та клавіатурою. First-person shooter, FPS, story mission, destructible walls."
+      content="Удосвіта: 3D-гра від першої особи в браузері, перша місія. Реалістичне вигадане село вночі, екіпаж евакуації йде вулицею по пораненого: автомат, гранати, стіни, що розлітаються по цеглині, двоє побратимів поруч і фінал на світанку. Керування мишею та клавіатурою. First-person shooter, FPS, story mission, destructible walls."
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0a0f19" />
@@ -66,6 +66,7 @@
           <p id="nogl" hidden>
             Грі потрібна відеокарта, а браузер її не дав. Увімкни апаратне прискорення в налаштуваннях браузера.
           </p>
+          <p id="nonet" hidden>Не вдалося завантажити матеріали гри. Перевір інтернет і онови сторінку.</p>
           <p id="notouch">Потрібні миша та клавіатура: відкрий гру на комп’ютері.</p>
           <div class="diff"></div>
         </div>
@@ -121,6 +122,7 @@
         <button id="resume" class="main">Далі</button>
         <label>Чутливість миші<input id="sens" type="range" min=".3" max="2.5" step=".05" /></label>
         <label>Гучність<input id="vol" type="range" min="0" max="1" step=".02" /></label>
+        <div class="diff pic"></div>
         <div class="diff"></div>
         <button id="restart" class="quiet">Почати місію спочатку</button>
       </div>
@@ -137,7 +139,7 @@
     <section id="end" hidden aria-labelledby="eh">
       <div>
         <h2 id="eh">Студент житиме</h2>
-        <p>Четверо виїхали на одну вулицю. Четверо повернулися.</p>
+        <p>Троє виїхали на одну вулицю. Четверо повернулися.</p>
         <dl>
           <div>
             <dt id="e1"></dt>

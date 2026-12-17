@@ -1,43 +1,31 @@
 import * as THREE from 'three';
-import { loft, rifle, tag, crease } from './models';
-import { at, bx, cy, merge } from './world';
+import { A as AS, std } from './assets';
 import { clamp, damp, lerp, PI, rnd, smooth } from './util';
 /** Руки та зброя від першої особи. Живуть у просторі камери, зменшені, щоб не пірнали в стіни. */
-const V3 = THREE.Vector3,
-  cap = (a: number[], b: number[], r: number) => {
-    const A = new V3(...(a as [number, number, number])),
-      B = new V3(...(b as [number, number, number])),
-      g = new THREE.CapsuleGeometry(r, A.distanceTo(B), 4, 9);
-    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new V3(0, 1, 0), B.clone().sub(A).normalize()));
-    return g.translate((A.x + B.x) / 2, (A.y + B.y) / 2, (A.z + B.z) / 2);
+const V3 = THREE.Vector3;
+/** Метал і пластик зброї: темна основа, а ребра й дрібні деталі витерті до блиску. */
+export const gunMaterial = (c: [number, number, number], metal: number, rough: number, wear: number) => {
+  const m = std(AS.surf.enamel, {
+    map: null,
+    color: new THREE.Color(...c),
+    metalness: metal,
+    roughness: rough,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+  });
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aC;varying float vW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=aC.x;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vW;')
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>\nfloat wr=smoothstep(.55,1.,vW)*smoothstep(.42,.60,texelRoughness.b+.12)*${wear.toFixed(2)};diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.30,.31,.32),wr);roughnessFactor=mix(roughnessFactor,.34,wr);`,
+      );
   };
-const limb = (a: number[], b: number[], r0: number, r1: number, n = 5) => {
-  const A = new V3(...(a as [number, number, number])),
-    B = new V3(...(b as [number, number, number])),
-    l = A.distanceTo(B),
-    g = crease(
-      loft(
-        Array.from({ length: n + 1 }, (_, i) => ({
-          y: (-l * i) / n,
-          rx: lerp(r0, r1, i / n),
-          rz: lerp(r0, r1, i / n),
-        })),
-        16,
-      ),
-      0.0034,
-      1.6,
-    );
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new V3(0, -1, 0), B.clone().sub(A).normalize()));
-  return g.translate(A.x, A.y, A.z);
+  m.customProgramCacheKey = () => 'gun' + wear;
+  return m;
 };
-const strip = (a: THREE.BufferGeometry[]) =>
-  merge(
-    a.map((g) => {
-      const q = g.index ? g.toNonIndexed() : g;
-      q.deleteAttribute('uv');
-      return q;
-    }),
-  );
 export class Gun {
   root = new THREE.Group();
   sway = new THREE.Group();
@@ -65,58 +53,33 @@ export class Gun {
   dir = new V3();
   cam: THREE.PerspectiveCamera;
   shell = new V3();
-  constructor(cam: THREE.PerspectiveCamera, clothT: any, metalT: any) {
+  constructor(cam: THREE.PerspectiveCamera) {
     this.cam = cam;
     cam.add(this.root);
     this.root.scale.setScalar(0.34);
     this.root.add(this.sway);
     this.sway.add(this.ak, this.tube);
-    const gm = new THREE.MeshStandardMaterial({
-        normalMap: metalT.normalMap,
-        normalScale: new THREE.Vector2(0.22, 0.22),
-        vertexColors: true,
-        roughness: 0.6,
-        metalness: 0.3,
-      }),
-      cm = new THREE.MeshStandardMaterial({
-        map: clothT.map,
-        normalMap: clothT.normalMap,
-        roughness: 1,
-        vertexColors: true,
-      }),
-      r = rifle(true),
+    const steel = gunMaterial([0.04, 0.042, 0.046], 0.7, 0.85, 0.75),
+      poly = gunMaterial([0.026, 0.025, 0.022], 0, 1.15, 0.16),
+      sleeve = std(AS.skin['p-bee']),
       M = (g: THREE.BufferGeometry, m: THREE.Material, p: THREE.Object3D) => {
         const e = new THREE.Mesh(g, m);
         e.receiveShadow = true;
         e.frustumCulled = false;
         p.add(e);
         return e;
-      };
-    M(r.body, gm, this.ak);
-    this.mag = M(r.mag, gm, this.ak);
-    const tube = new THREE.CylinderGeometry(0.0235, 0.0235, 0.085, 28, 1, true),
-      inn = new THREE.CylinderGeometry(0.0205, 0.0205, 0.085, 28, 1, true);
-    inn.scale(-1, 1, 1);
-    const sg = strip([
-      at(tube, 0, 0.118, -0.385, PI / 2),
-      bx(0.034, 0.022, 0.06, 0, 0.088, -0.385),
-      bx(0.04, 0.012, 0.07, 0, 0.078, -0.385),
-      cy(0.008, 0.008, 0.014, 12, 0.028, 0.118, -0.38, 0, 0, PI / 2),
-      cy(0.009, 0.009, 0.012, 12, 0, 0.146, -0.39),
-    ]);
-    M(tag(sg, false, 0x17191b, 1), gm, this.ak);
-    M(
-      inn.toNonIndexed(),
-      new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.6, side: 2 }),
-      this.ak,
-    ).position.set(0, 0, 0);
-    (this.ak.children[this.ak.children.length - 1] as THREE.Mesh).geometry.rotateX(PI / 2).translate(0, 0.118, -0.385);
+      },
+      F = (n: string) => AS.forge[n].geo;
+    M(F('gun-metal'), steel, this.ak);
+    M(F('gun-poly'), poly, this.ak);
+    M(F('gun-sight'), steel, this.ak);
+    this.mag = M(F('gun-mag'), poly, this.ak);
     const gl = M(
-      new THREE.CircleGeometry(0.0205, 24),
+      new THREE.CircleGeometry(0.0207, 32),
       new THREE.MeshStandardMaterial({
         color: 0x4a7a8a,
         transparent: true,
-        opacity: 0.13,
+        opacity: 0.1,
         roughness: 0.05,
         metalness: 0.6,
         side: 2,
@@ -124,7 +87,7 @@ export class Gun {
       }),
       this.ak,
     );
-    gl.position.set(0, 0.118, -0.424);
+    gl.position.set(0, 0.118, -0.42);
     this.dot = M(
       new THREE.CircleGeometry(0.0011, 14),
       new THREE.MeshBasicMaterial({
@@ -136,175 +99,49 @@ export class Gun {
       }),
       this.ak,
     );
-    this.dot.position.set(0, 0.118, -0.42);
-    // Ізострічка: жовто-синя, намотана на цівку
-    M(tag(strip([bx(0.0445, 0.0545, 0.022, 0, 0.022, -0.645)]), false, 0xd9a520, 1), cm, this.ak);
-    M(tag(strip([bx(0.0445, 0.0545, 0.014, 0, 0.022, -0.664)]), false, 0x2a5fa8, 1), cm, this.ak);
-    const gv = 0x4a4838,
-      pad = 0x2c2b24;
-    {
-      const R = new THREE.Group(),
-        G: THREE.BufferGeometry[] = [];
-      for (let i = 0; i < 3; i++) {
-        const y = -0.035 - i * 0.023,
-          z = -0.262 + i * 0.007;
-        G.push(
-          cap([0.022, y, z + 0.022], [0.02, y, z - 0.016], 0.0118),
-          cap([0.02, y, z - 0.016], [-0.012, y - 0.002, z - 0.024], 0.0112),
-          cap([-0.012, y - 0.002, z - 0.024], [-0.024, y, z - 0.002], 0.0105),
-        );
-      }
-      G.push(
-        cap([0.024, -0.012, -0.25], [0.023, -0.006, -0.292], 0.0112),
-        cap([0.023, -0.006, -0.292], [0.008, -0.004, -0.304], 0.0098),
-        cap([0.012, -0.012, -0.205], [-0.02, -0.004, -0.232], 0.0135),
-        cap([-0.02, -0.004, -0.232], [-0.024, -0.006, -0.258], 0.0115),
-        loft(
-          [
-            { y: -0.005, rx: 0.02, rz: 0.032, x: 0.016, z: -0.226 },
-            { y: -0.05, rx: 0.022, rz: 0.036, x: 0.018, z: -0.218 },
-            { y: -0.1, rx: 0.02, rz: 0.03, x: 0.022, z: -0.196 },
-          ],
-          12,
-        ),
-      );
-      M(tag(strip(G), false, gv, 1.4), cm, R);
-      M(
-        tag(
-          strip([
-            bx(0.012, 0.034, 0.034, 0.0385, -0.034, -0.232, 0.2, 0, 0.1),
-            limb([0.024, -0.09, -0.2], [0.04, -0.14, -0.14], 0.031, 0.034, 2),
-          ]),
-          false,
-          pad,
-          1.4,
-        ),
-        cm,
-        R,
-      );
-      M(tag(limb([0.036, -0.125, -0.165], [0.17, -0.42, 0.2], 0.039, 0.06), true, 0xffffff, 0.9), cm, R);
-      this.ak.add(R);
+    this.dot.position.set(0, 0.118, -0.419);
+    // Ізострічка на цівці: жовта й синя
+    for (const [c, z, w] of [
+      [0xb58a14, -0.632, 0.016],
+      [0x1f4a86, -0.647, 0.011],
+    ]) {
+      const g = new THREE.CylinderGeometry(0.0335, 0.0335, w, 28, 1, true).rotateX(PI / 2);
+      g.scale(0.76, 1.24, 1).translate(0, 0.0275, z);
+      M(g, std(AS.surf.sack, { map: null, color: c, normalScale: new THREE.Vector2(0.25, 0.25) }), this.ak);
     }
-    {
-      const L = this.left,
-        G: THREE.BufferGeometry[] = [];
-      for (let i = 0; i < 4; i++) {
-        const z = -0.535 - i * 0.0245;
-        G.push(
-          cap([-0.004, -0.03, z], [0.03, -0.018, z - 0.003], 0.0118),
-          cap([0.03, -0.018, z - 0.003], [0.034, 0.012, z - 0.006], 0.011),
-          cap([0.034, 0.012, z - 0.006], [0.02, 0.033, z - 0.008], 0.0098),
-        );
-      }
-      G.push(
-        cap([-0.018, -0.03, -0.53], [-0.034, 0.002, -0.562], 0.0135),
-        cap([-0.034, 0.002, -0.562], [-0.03, 0.022, -0.588], 0.0115),
-        loft(
-          [
-            { y: -0.02, rx: 0.03, rz: 0.05, x: -0.004, z: -0.572 },
-            { y: -0.04, rx: 0.032, rz: 0.052, x: -0.006, z: -0.566 },
-            { y: -0.058, rx: 0.026, rz: 0.04, x: -0.01, z: -0.55 },
-          ],
-          12,
-        ),
-      );
-      M(tag(strip(G), false, gv, 1.4), cm, L);
-      M(
-        tag(
-          strip([
-            bx(0.03, 0.012, 0.045, 0.004, -0.062, -0.57, 0.1, 0, 0.1),
-            limb([-0.012, -0.045, -0.54], [-0.034, -0.09, -0.47], 0.031, 0.035, 2),
-          ]),
-          false,
-          pad,
-          1.4,
-        ),
-        cm,
-        L,
-      );
-      M(tag(limb([-0.03, -0.078, -0.485], [-0.21, -0.43, -0.07], 0.04, 0.062), true, 0xffffff, 0.9), cm, L);
-      M(
-        tag(
-          loft(
-            [
-              { y: 0.012, rx: 0.0535, rz: 0.0535 },
-              { y: -0.03, rx: 0.0545, rz: 0.0545 },
-            ],
-            16,
-            false,
-          ),
-          false,
-          0xffd83a,
-          1,
-        ),
-        cm,
-        L,
-      ).position.set(-0.118, -0.25, -0.28);
-      L.children[L.children.length - 1].quaternion.setFromUnitVectors(
-        new V3(0, -1, 0),
-        new V3(-0.18, -0.352, 0.415).normalize(),
-      );
-      this.ak.add(L);
-    }
-    {
-      const ol = 0x4f5636,
-        t = this.tube,
-        A = strip([
-          cy(0.041, 0.041, 0.72, 22, 0, 0, -0.38, PI / 2),
-          cy(0.046, 0.046, 0.03, 22, 0, 0, -0.74, PI / 2),
-          cy(0.046, 0.046, 0.03, 22, 0, 0, -0.02, PI / 2),
-          cy(0.037, 0.037, 0.26, 22, 0, 0, 0.12, PI / 2),
-        ]);
-      M(tag(A, false, ol, 1), gm, t);
-      M(
-        tag(
-          strip([
-            bx(0.006, 0.07, 0.05, 0, 0.075, -0.68),
-            bx(0.03, 0.012, 0.05, 0, 0.046, -0.5),
-            bx(0.004, 0.05, 0.03, 0, 0.07, -0.3),
-            bx(0.02, 0.035, 0.07, 0, 0.05, -0.42),
-          ]),
-          false,
-          0x1c1d1e,
-          1,
-        ),
-        gm,
-        t,
-      );
-      M(tag(strip([cy(0.0418, 0.0418, 0.03, 22, 0, 0, -0.6, PI / 2)]), false, 0xc9a227, 1), gm, t);
-      const hd = (x: number, z: number, s: number) => {
-        const G: THREE.BufferGeometry[] = [];
-        for (let i = 0; i < 4; i++)
-          G.push(
-            cap([x - s * 0.02, -0.038, z - i * 0.024], [x + s * 0.03, -0.03, z - i * 0.024], 0.0125),
-            cap([x + s * 0.03, -0.03, z - i * 0.024], [x + s * 0.044, 0.006, z - i * 0.024], 0.0115),
-          );
-        G.push(
-          loft(
-            [
-              { y: -0.03, rx: 0.034, rz: 0.052, x, z: z - 0.036 },
-              { y: -0.066, rx: 0.03, rz: 0.046, x, z: z - 0.03 },
-            ],
-            12,
-          ),
-          cap([x - s * 0.03, -0.035, z], [x - s * 0.046, 0.0, z - 0.03], 0.0135),
-        );
-        M(tag(strip(G), false, gv, 1.4), cm, t);
-        M(
-          tag(
-            limb([x, -0.06, z - 0.02], [x - s * -0.0 + (s > 0 ? -0.2 : 0.12), -0.42, z + 0.36], 0.04, 0.062),
-            true,
-            0xffffff,
-            0.9,
-          ),
-          cm,
-          t,
-        );
-      };
-      hd(0, -0.2, -1);
-      hd(0, -0.52, 1);
-      t.visible = false;
-    }
+    M(F('arm-r'), sleeve, this.ak);
+    M(F('arm-l'), sleeve, this.left);
+    this.ak.add(this.left);
+    // «Муха»: труба, що розкладається, з наплічником і прицілом
+    const ol = std(AS.surf.enamel, { color: new THREE.Color(0.8, 0.82, 0.55), roughness: 1.2 }),
+      dark = std(AS.surf.enamel, { map: null, color: 0x141516, roughness: 1 }),
+      cy = (r0: number, r1: number, h: number, z: number, x = 0, y = 0, n = 32) =>
+        new THREE.CylinderGeometry(r0, r1, h, n).rotateX(PI / 2).translate(x, y, z),
+      bx = (w: number, h: number, d: number, x: number, y: number, z: number) =>
+        new THREE.BoxGeometry(w, h, d).translate(x, y, z),
+      t = this.tube;
+    for (const g of [
+      cy(0.04, 0.04, 0.46, -0.5),
+      cy(0.036, 0.036, 0.4, -0.1),
+      cy(0.0435, 0.0435, 0.022, -0.73),
+      cy(0.0425, 0.0425, 0.03, -0.27),
+      cy(0.041, 0.041, 0.02, 0.1),
+    ])
+      M(g, ol, t);
+    for (const g of [
+      bx(0.005, 0.07, 0.045, 0, 0.073, -0.68),
+      bx(0.028, 0.012, 0.06, 0, 0.044, -0.5),
+      bx(0.004, 0.05, 0.03, 0, 0.065, -0.3),
+      bx(0.02, 0.03, 0.08, 0, 0.048, -0.42),
+      cy(0.0382, 0.0382, 0.004, -0.742),
+    ])
+      M(g, dark, t);
+    M(cy(0.0405, 0.0405, 0.026, -0.6), std(AS.surf.sack, { map: null, color: 0x9a7a12 }), t);
+    const tr = M(F('arm-tr'), sleeve, t),
+      tl = M(F('arm-tl'), sleeve, t);
+    tr.position.set(0, 0.02, -0.05);
+    tl.position.set(0, 0.012, 0.02);
+    t.visible = false;
   }
   kick() {
     this.kz += this.which === 'ak' ? 0.03 : 0.12;
