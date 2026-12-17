@@ -1,0 +1,27 @@
+{
+  "name": "udosvita",
+  "version": "0.1.0",
+  "description": "Удосвіта: 3D-гра від першої особи в браузері",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc -p .",
+    "build": "tsc -p . && vite build",
+    "build:test": "vite build --mode test",
+    "test:play": "npm run build:test && node tools/play.mjs",
+    "test:photos": "npm run build:test && node tools/photos.mjs",
+    "test:release": "npm run build && node tools/release.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/geologica": "^5.3.1",
+    "@fontsource/caveat": "^5.3.1",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

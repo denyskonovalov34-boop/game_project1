@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <title>Удосвіта</title>
+    <meta
+      name="claude:search"
+      content="Удосвіта: 3D-гра від першої особи в браузері, проба однієї місії. Нічне вигадане село, екіпаж евакуації йде вулицею по пораненого: автомат, гранати, стіни, що розлітаються по цеглині, двоє побратимів поруч і фінал на світанку. Керування мишею та клавіатурою. First-person shooter, FPS, story mission, destructible walls."
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0a0f19" />
+  </head>
+  <body>
+    <div id="stage" aria-label="Гра"></div>
+
+    <div id="hud" hidden>
+      <div id="hor" aria-hidden="true">
+        <span id="clock">04:52</span>
+        <div><i></i><u></u></div>
+        <span>світанок 06:31</span>
+      </div>
+      <div id="goal" hidden>
+        <i></i>
+        <p id="goalt"></p>
+      </div>
+      <div id="prog" hidden><span id="prt"></span><i></i></div>
+      <div id="marks" aria-hidden="true"></div>
+      <div id="dirs" aria-hidden="true"></div>
+      <div id="cross" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="hm" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="prompt" hidden><kbd>E</kbd><span id="ptext"></span></div>
+      <div id="sub" hidden role="status">
+        <b id="sname"></b>
+        <p id="stext"></p>
+      </div>
+      <p id="hint" hidden></p>
+      <div id="vit">
+        <canvas id="ecg" width="300" height="84"></canvas>
+        <div><b id="bpm">74</b><span>пульс</span></div>
+      </div>
+      <div id="arms">
+        <div id="ammo"><b id="mag">30</b><span id="res">150</span></div>
+        <ul>
+          <li id="tn" hidden>
+            <svg viewBox="0 0 52 20" aria-hidden="true"><path d="M3 7h46v6H3zM7 5v10M45 5v10M20 5V1h5v4" /></svg
+            ><b id="tc">0</b><kbd>2</kbd>
+          </li>
+          <li id="nn">
+            <svg viewBox="0 0 20 22" aria-hidden="true"><path d="M10 7a7 7 0 1 0 .01 0zM8 7V3h5M13 3l3 4" /></svg
+            ><b id="nc">3</b><kbd>G</kbd>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <main id="title">
+      <div class="mast">
+        <p class="lead">Екіпаж евакуації «Ластівка». Одна вулиця, двоє своїх поруч і поранений у підвалі клубу.</p>
+        <h1>Удосвіта</h1>
+      </div>
+      <div class="line" aria-hidden="true"></div>
+      <div class="under">
+        <div class="go">
+          <button id="play" class="main" aria-disabled="true">Вирушити</button>
+          <div id="load" role="progressbar" aria-label="Завантаження"><i></i></div>
+          <p id="nogl" hidden>
+            Грі потрібна відеокарта, а браузер її не дав. Увімкни апаратне прискорення в налаштуваннях браузера.
+          </p>
+          <p id="notouch">Потрібні миша та клавіатура: відкрий гру на комп’ютері.</p>
+          <div class="diff"></div>
+        </div>
+        <dl class="keys">
+          <div>
+            <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt>
+            <dd>іти</dd>
+          </div>
+          <div>
+            <dt><kbd>Shift</kbd></dt>
+            <dd>бігти</dd>
+          </div>
+          <div>
+            <dt><kbd>C</kbd></dt>
+            <dd>присісти</dd>
+          </div>
+          <div>
+            <dt><kbd>Пробіл</kbd></dt>
+            <dd>перелізти</dd>
+          </div>
+          <div>
+            <dt><kbd>ЛКМ</kbd></dt>
+            <dd>вогонь</dd>
+          </div>
+          <div>
+            <dt><kbd>ПКМ</kbd></dt>
+            <dd>прицілитися</dd>
+          </div>
+          <div>
+            <dt><kbd>R</kbd></dt>
+            <dd>зарядити</dd>
+          </div>
+          <div>
+            <dt><kbd>G</kbd></dt>
+            <dd>граната</dd>
+          </div>
+          <div>
+            <dt><kbd>E</kbd></dt>
+            <dd>дія</dd>
+          </div>
+        </dl>
+      </div>
+    </main>
+
+    <section id="card" hidden>
+      <h2 id="cardt"></h2>
+      <p id="cards"></p>
+    </section>
+
+    <section id="pause" class="veil" hidden aria-labelledby="ph">
+      <div class="sheet">
+        <h2 id="ph">Перепочинок</h2>
+        <button id="resume" class="main">Далі</button>
+        <label>Чутливість миші<input id="sens" type="range" min=".3" max="2.5" step=".05" /></label>
+        <label>Гучність<input id="vol" type="range" min="0" max="1" step=".02" /></label>
+        <div class="diff"></div>
+        <button id="restart" class="quiet">Почати місію спочатку</button>
+      </div>
+    </section>
+
+    <section id="dead" class="veil" hidden aria-labelledby="dh">
+      <div class="sheet low">
+        <h2 id="dh">Тебе тримають</h2>
+        <p id="deadt"></p>
+        <button id="retry" class="main">Підвестися</button>
+      </div>
+    </section>
+
+    <section id="end" hidden aria-labelledby="eh">
+      <div>
+        <h2 id="eh">Студент житиме</h2>
+        <p>Четверо виїхали на одну вулицю. Четверо повернулися.</p>
+        <dl>
+          <div>
+            <dt id="e1"></dt>
+            <dd>тривала ця вулиця</dd>
+          </div>
+          <div>
+            <dt id="e2"></dt>
+            <dd>влучних пострілів</dd>
+          </div>
+          <div>
+            <dt id="e3"></dt>
+            <dd>цеглин вибито зі стін</dd>
+          </div>
+          <div>
+            <dt id="e4"></dt>
+            <dd>разів тебе піднімали</dd>
+          </div>
+        </dl>
+        <button id="again" class="main">На початок</button>
+      </div>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
