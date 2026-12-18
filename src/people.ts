@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { kit } from './models';
+import { A as AS, std } from './assets';
 import { Space } from './space';
-import { clamp, damp, dampAng, lerp, PI, rnd, smooth, TAU } from './util';
-/** Люди: суглоби, хода, зброя в руках і падіння. Жодної записаної анімації, усе рахується на ходу. */
+import { clamp, damp, lerp, PI, rnd, smooth, TAU } from './util';
+/** Люди: справжні моделі на простому скелеті. Ходу, прицілювання й падіння гра рахує сама, тож рухи ніколи не повторюються. */
 const V3 = THREE.Vector3,
   v = () => new V3(),
   UP = new V3(0, 1, 0),
@@ -15,63 +15,152 @@ const V3 = THREE.Vector3,
   D = v(),
   E = v(),
   M = new THREE.Matrix4(),
-  col = new THREE.Color();
-const PARTS: [string, number][] = [
-  ['pelvis', 1],
-  ['torso', 1],
-  ['pack', 1],
-  ['arm', 2],
-  ['fore', 2],
-  ['thigh', 2],
-  ['shin', 2],
-  ['foot', 2],
-  ['rifle', 1],
-];
+  M2 = new THREE.Matrix4();
+const NB = 17; // таз, поперек, груди, шия, голова, по три кістки на руку й ногу
+/** Хто на яку модель схожий. Імена ліворуч стоять у сценарії. */
+const WHO: Record<string, string> = { bee: 'bee', rutha: 'ruta', student: 'student', a: 'a', b: 'b' };
+interface Body {
+  mesh: THREE.Mesh;
+  inv: THREE.Matrix4[];
+  j: Record<string, THREE.Vector3>;
+}
+/** Рамка кістки: вісь Y уздовж, X якомога ближче до підказки. */
+const frame = (m: THREE.Matrix4, o: THREE.Vector3, y: THREE.Vector3, x: THREE.Vector3, sy = 1, s = 1) => {
+  Y.copy(y).normalize();
+  X.copy(x).addScaledVector(Y, -x.dot(Y));
+  if (X.lengthSq() < 1e-6) X.set(Y.z, 0.001, -Y.x);
+  X.normalize();
+  Z.crossVectors(X, Y);
+  return m.set(
+    X.x * s, Y.x * sy * s, Z.x * s, o.x,
+    X.y * s, Y.y * sy * s, Z.y * s, o.y,
+    X.z * s, Y.z * sy * s, Z.z * s, o.z,
+    0, 0, 0, 1,
+  );
+};
+const GLSL = {
+  pars: `attribute vec4 bI,bW;attribute float bS;uniform highp sampler2D uB;varying vec2 vTp;
+  mat4 bn(float i){int x=int(i+.5)*3,y=int(bS+.5);vec4 a=texelFetch(uB,ivec2(x,y),0),b=texelFetch(uB,ivec2(x+1,y),0),c=texelFetch(uB,ivec2(x+2,y),0);return mat4(a.x,b.x,c.x,0.,a.y,b.y,c.y,0.,a.z,b.z,c.z,0.,a.w,b.w,c.w,1.);}
+  mat4 bones(){return bn(bI.x)*bW.x+bn(bI.y)*bW.y+bn(bI.z)*bW.z+bn(bI.w)*bW.w;}`,
+};
 export class Rig {
-  m: Record<string, THREE.InstancedMesh> = {};
+  bodies: Record<string, Body> = {};
   free: number[] = [];
-  heads: string[];
+  data: Float32Array;
+  tex: THREE.DataTexture;
+  gun: THREE.InstancedMesh;
+  who: string[] = [];
   constructor(
     scene: THREE.Scene,
     side: 'ua' | 'ru',
-    tex: any,
+    gunMat: THREE.Material,
     public cap: number,
   ) {
-    const k = kit(side),
-      mat = new THREE.MeshStandardMaterial({
-        map: tex.map,
-        normalMap: tex.normalMap,
-        roughnessMap: tex.roughnessMap,
-        vertexColors: true,
-        roughness: 1,
-      }),
-      z = new THREE.Matrix4().makeScale(0, 0, 0);
-    this.heads = Object.keys(k.heads);
-    const mk = (n: string, g: THREE.BufferGeometry, c: number) => {
-      const i = new THREE.InstancedMesh(g, mat, c);
-      i.frustumCulled = false;
-      i.castShadow = i.receiveShadow = true;
-      for (let q = 0; q < c; q++) {
-        i.setMatrixAt(q, z);
-        i.setColorAt(q, col.setRGB(1, 1, 1));
+    this.data = new Float32Array(NB * 3 * 4 * cap);
+    this.tex = new THREE.DataTexture(this.data, NB * 3, cap, THREE.RGBAFormat, THREE.FloatType);
+    const U = { uB: { value: this.tex } },
+      skin = (s: any, lit: boolean) => {
+        Object.assign(s.uniforms, U);
+        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + GLSL.pars);
+        if (lit)
+          s.vertexShader = s.vertexShader
+            .replace('#include <beginnormal_vertex>', 'mat4 bM=bones();vec3 objectNormal=mat3(bM)*normal;')
+            .replace(
+              '#include <begin_vertex>',
+              'vec3 transformed=(bM*vec4(position,1.)).xyz;vTp=vec2((1.43-position.y)*step(.2,abs(position.x)),step(4.5,bI.x)*step(bI.x,5.5)+step(7.5,bI.x)*step(bI.x,8.5));',
+            );
+        else s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed=(bones()*vec4(position,1.)).xyz;vTp=vec2(0.);');
+      };
+    for (const n of side === 'ua' ? ['bee', 'ruta', 'student'] : ['a', 'b']) {
+      const src = AS.people[n],
+        g = new THREE.InstancedBufferGeometry();
+      for (const k in src.geo.attributes) g.setAttribute(k, src.geo.attributes[k]);
+      g.setIndex(src.geo.index);
+      g.setAttribute('bS', new THREE.InstancedBufferAttribute(new Float32Array(cap), 1));
+      g.instanceCount = 0;
+      const m = std(AS.skin['p-' + n]);
+      m.onBeforeCompile = (s) => {
+        skin(s, true);
+        // Ізострічка на рукавах: у наших жовта, у чужих біла
+        s.fragmentShader = s.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec2 vTp;')
+          .replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>\nfloat tp=smoothstep(.098,.1,vTp.x)*smoothstep(.132,.13,vTp.x)*smoothstep(.7,.95,vTp.y);diffuseColor.rgb=mix(diffuseColor.rgb,${side === 'ua' ? 'vec3(.50,.36,.03)' : 'vec3(.42,.41,.38)'}*(.45+dot(diffuseColor.rgb,vec3(2.2))),tp*.85);`,
+          );
+      };
+      m.customProgramCacheKey = () => 'body-' + side;
+      const mesh = new THREE.Mesh(g, m),
+        dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      dm.onBeforeCompile = (s) => skin(s, false);
+      mesh.customDepthMaterial = dm;
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      const j: Record<string, THREE.Vector3> = {};
+      for (const k in src.j) j[k] = new V3(...src.j[k]);
+      j.P = new V3(0, j.TL.y + 0.05, (j.TL.z + j.TR.z) / 2);
+      j.C = new V3(0, j.SL.y + 0.065, (j.SL.z + j.SR.z) / 2);
+      j.H = new V3(0, j.C.y + 0.18, j.C.z - 0.03);
+      const inv = Array.from({ length: NB }, () => new THREE.Matrix4()),
+        R = new V3(1, 0, 0),
+        hinge = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) =>
+          new V3().crossVectors(new V3().subVectors(b, a), new V3().subVectors(c, b)).normalize(),
+        d = (a: THREE.Vector3, b: THREE.Vector3) => new V3().subVectors(a, b);
+      frame(inv[0], j.P, UP, R);
+      frame(inv[1], new V3().lerpVectors(j.P, j.C, 0.5), UP, R);
+      frame(inv[2], j.C, UP, R);
+      frame(inv[3], new V3().copy(j.C).addScaledVector(UP, 0.03), UP, R);
+      frame(inv[4], j.H, UP, R);
+      for (const [i, s] of [
+        [5, 'L'],
+        [8, 'R'],
+      ] as [number, string][]) {
+        const S = j['S' + s],
+          L = j['E' + s],
+          H = j['H' + s],
+          n = hinge(S, L, H),
+          f = d(j['F' + s], H).normalize(),
+          p = new V3().crossVectors(new V3(0, 0, -1), f).multiplyScalar(s === 'L' ? -1 : 1);
+        frame(inv[i], S, d(S, L), n);
+        frame(inv[i + 1], L, d(L, H), n);
+        // Долоня: X упоперек пальців, тож рамку задаємо через нормаль долоні
+        frame(inv[i + 2], H, f.clone().negate(), new V3().crossVectors(f.clone().negate(), p));
       }
-      scene.add(i);
-      this.m[n] = i;
-    };
-    for (const [n, c] of PARTS) mk(n, k.parts[n], c * cap);
-    for (const h of this.heads) mk('h-' + h, k.heads[h], cap);
+      for (const [i, s] of [
+        [11, 'L'],
+        [14, 'R'],
+      ] as [number, string][]) {
+        frame(inv[i], j['T' + s], d(j['T' + s], j['K' + s]), R);
+        frame(inv[i + 1], j['K' + s], d(j['K' + s], j['A' + s]), R);
+        frame(inv[i + 2], j['A' + s], UP, R);
+      }
+      inv.forEach((m) => m.invert());
+      this.bodies[n] = { mesh, inv, j };
+    }
+    this.gun = new THREE.InstancedMesh(AS.forge['gun-far'].geo, gunMat, cap);
+    this.gun.frustumCulled = false;
+    this.gun.castShadow = this.gun.receiveShadow = true;
+    this.gun.count = 0;
+    scene.add(this.gun);
     for (let i = cap - 1; i >= 0; i--) this.free.push(i);
   }
-  /** Порожні місця в комплекті не малюються взагалі. */
+  /** Кого зараз малювати: вільні місця й сховані не витрачають нічого. */
   flush() {
+    for (const n in this.bodies) {
+      const g = this.bodies[n].mesh.geometry as THREE.InstancedBufferGeometry,
+        a = g.attributes.bS as THREE.InstancedBufferAttribute;
+      let k = 0;
+      for (let i = 0; i < this.cap; i++) if (this.who[i] === n && !this.free.includes(i)) a.setX(k++, i);
+      g.instanceCount = k;
+      a.needsUpdate = true;
+      this.bodies[n].mesh.visible = k > 0;
+    }
     let top = 0;
     for (let i = 0; i < this.cap; i++) if (!this.free.includes(i)) top = i + 1;
-    for (const k in this.m) {
-      const m = this.m[k],
-        c = PARTS.find((p) => p[0] === k)?.[1] || 1;
-      m.count = top * c;
-      m.instanceMatrix.needsUpdate = true;
-    }
+    this.gun.count = top;
+    this.gun.instanceMatrix.needsUpdate = true;
+    this.tex.needsUpdate = true;
   }
 }
 const J = ['P', 'C', 'H', 'SL', 'SR', 'EL', 'ER', 'HL', 'HR', 'TL', 'TR', 'KL', 'KR', 'AL', 'AR'] as const;
@@ -159,6 +248,13 @@ const ik = (
   mid.copy(a).addScaledVector(D, x).addScaledVector(E, h);
 };
 
+const E2 = v(),
+  E3 = v(),
+  E4 = v(),
+  E5 = v(),
+  X2 = v(),
+  Z2 = v(),
+  Z3 = v();
 export class Person {
   x = 0;
   y = 0;
@@ -200,76 +296,123 @@ export class Person {
   step = -1;
   onStep: (() => void) | null = null;
   acc = 0;
+  body: Body;
+  /** Довжини кісток узято з моделі, щоб руки й ноги не розтягувались. */
+  L: { th: number; sh: number; ua: number; fa: number; hip: number; hw: number; sw: number; ank: number };
+  private hL = new V3(1, 0, 0);
+  private hR = new V3(1, 0, 0);
   constructor(
     public rig: Rig,
     public head: string,
     public s = 1,
     tint = 1,
   ) {
+    void tint;
+    this.s = 1;
     this.slot = rig.free.pop()!;
+    rig.who[this.slot] = WHO[head];
+    this.body = rig.bodies[WHO[head]];
+    const j = this.body.j;
+    this.L = {
+      th: j.TL.distanceTo(j.KL),
+      sh: j.KL.distanceTo(j.AL),
+      ua: j.SL.distanceTo(j.EL) * 1.03,
+      fa: j.EL.distanceTo(j.HL) * 1.06,
+      hip: j.TL.y,
+      hw: Math.abs(j.TL.x),
+      sw: Math.abs(j.SL.x) * 0.95,
+      ank: j.AL.y,
+    };
     for (const k of J) {
       this.j[k] = v();
       this.o[k] = v();
     }
-    for (const [n, c] of PARTS)
-      for (let i = 0; i < c; i++) rig.m[n].setColorAt(this.slot * c + i, col.setRGB(tint, tint, tint * 0.98));
   }
   free() {
-    M.makeScale(0, 0, 0);
-    for (const [n, c] of PARTS) for (let i = 0; i < c; i++) this.rig.m[n].setMatrixAt(this.slot * c + i, M);
-    this.rig.m['h-' + this.head].setMatrixAt(this.slot, M);
     this.rig.free.push(this.slot);
+    this.rig.gun.setMatrixAt(this.slot, M.makeScale(0, 0, 0));
   }
-  private put(n: string, i: number, a: THREE.Vector3, b: THREE.Vector3, fw: THREE.Vector3) {
-    const c = PARTS.find((p) => p[0] === n)?.[1] || 1;
-    Y.subVectors(a, b).normalize();
-    Z.copy(fw).multiplyScalar(-1);
-    Z.addScaledVector(Y, -Z.dot(Y));
-    if (Z.lengthSq() < 1e-5) Z.set(0.01, 0, 1);
-    Z.normalize();
-    X.crossVectors(Y, Z);
-    const s = this.hidden ? 0 : this.s;
-    M.set(X.x * s, Y.x * s, Z.x * s, a.x, X.y * s, Y.y * s, Z.y * s, a.y, X.z * s, Y.z * s, Z.z * s, a.z, 0, 0, 0, 1);
-    this.rig.m[n].setMatrixAt(this.slot * c + i, M);
+  private put(i: number, o: THREE.Vector3, y: THREE.Vector3, x: THREE.Vector3, sy = 1) {
+    frame(M, o, y, x, sy, this.hidden ? 0 : 1).multiply(this.body.inv[i]);
+    const d = this.rig.data,
+      k = (this.slot * NB + i) * 12,
+      e = M.elements;
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) d[k + r * 4 + c] = e[c * 4 + r];
   }
-  /** Розкладає деталі тіла по суглобах. */
+  /** Ставить кістки моделі за суглобами. */
   private draw(hd: THREE.Vector3) {
     const j = this.j,
-      ft = this.ft;
-    this.put(
-      'pelvis',
-      0,
-      A.copy(j.P).addScaledVector(this.sp, 0.03),
-      B.copy(j.P).addScaledVector(this.sp, -0.2),
-      this.f,
-    );
-    A.copy(j.P);
-    B.copy(j.P).addScaledVector(this.sp, -1);
-    this.put('torso', 0, A, B, ft);
-    this.put('pack', 0, A, B, ft);
-    C.copy(j.C).addScaledVector(this.sp, 0.05);
-    E.subVectors(j.H, j.C).normalize();
-    this.put('h-' + this.head, 0, C, B.copy(C).sub(E), hd);
-    this.put('arm', 0, j.SL, j.EL, ft);
-    this.put('arm', 1, j.SR, j.ER, ft);
-    this.put('fore', 0, j.EL, j.HL, this.gun.d);
-    this.put('fore', 1, j.ER, j.HR, this.gun.d);
-    this.put('thigh', 0, j.TL, j.KL, this.f);
-    this.put('thigh', 1, j.TR, j.KR, this.f);
-    this.put('shin', 0, j.KL, j.AL, this.f);
-    this.put('shin', 1, j.KR, j.AR, this.f);
-    for (const i of [0, 1]) {
-      const a = i ? j.AR : j.AL,
-        d = this.fl[i];
-      X.set(0, 1, 0).addScaledVector(d, -d.y).normalize();
-      this.put('foot', i, a, B.copy(a).sub(X), d);
+      S = this.sp,
+      ft = this.ft,
+      W = this.L,
+      rt = E2.crossVectors(ft, S).normalize(),
+      rp = E3.crossVectors(this.f, S).normalize(),
+      // Хто мертвий чи лежить, той зброю не тримає: кисть продовжує передпліччя
+      grip = this.armed && !this.dead && !this.reach && this.mode !== 'lie';
+    this.put(0, j.P, S, rp);
+    this.put(1, A.lerpVectors(j.P, j.C, 0.5), S, B.addVectors(rp, rt));
+    this.put(2, j.C, S, rt);
+    const nk = E4.subVectors(j.H, j.C).normalize(),
+      hr = E5.crossVectors(hd, nk).normalize();
+    this.put(3, A.copy(j.C).addScaledVector(S, 0.03), B.addVectors(nk, S), C.addVectors(hr, rt));
+    this.put(4, j.H, A.crossVectors(hr, hd), hr);
+    for (const q of [0, 1]) {
+      const s = q ? j.SR : j.SL,
+        e = q ? j.ER : j.EL,
+        h = q ? j.HR : j.HL,
+        n = q ? this.hR : this.hL,
+        i = q ? 8 : 5;
+      A.subVectors(e, s);
+      B.subVectors(h, e);
+      const la = A.length() / W.ua,
+        lf = B.length() / W.fa;
+      C.crossVectors(A, B);
+      if (C.length() > 0.004) n.copy(C).normalize();
+      const u = A.negate().clone(),
+        f = B.negate().clone();
+      this.put(i, s, u, n, la * 1.03);
+      const G = this.gun;
+      if (grip) {
+        const gr = Z2.crossVectors(G.d, G.u).normalize();
+        // Права кисть обхоплює руків’я, ліва лежить під цівкою
+        if (q) A.copy(G.d).multiplyScalar(0.8).addScaledVector(G.u, -0.42).addScaledVector(gr, -0.2);
+        else A.copy(G.d).multiplyScalar(0.62).addScaledVector(gr, 0.62).addScaledVector(G.u, 0.18);
+        A.normalize();
+        const palm = q ? Z3.copy(gr).negate() : Z3.copy(G.u),
+          hx = X2.crossVectors(A.clone().negate(), palm).normalize();
+        this.put(i + 1, e, f, C.copy(n).addScaledVector(hx, 0.5), lf * 1.06);
+        this.put(i + 2, h, A.negate(), hx);
+      } else {
+        this.put(i + 1, e, f, n, lf * 1.06);
+        // Поворот кисті відносно передпліччя такий самий, як у спокої
+        frame(M, h, f, n).multiply(M2.copy(this.body.inv[i + 1]));
+        M2.copy(this.body.inv[i + 2]).invert();
+        M.multiply(M2);
+        A.setFromMatrixColumn(M, 1);
+        B.setFromMatrixColumn(M, 0);
+        this.put(i + 2, h, A.clone(), B.clone());
+      }
     }
-    const G = this.gun;
-    this.put('rifle', 0, G.p, B.copy(G.p).sub(G.u), G.d);
-    if (!this.armed) {
-      M.makeScale(0, 0, 0);
-      this.rig.m.rifle.setMatrixAt(this.slot, M);
+    for (const q of [0, 1]) {
+      const t = q ? j.TR : j.TL,
+        k = q ? j.KR : j.KL,
+        a = q ? j.AR : j.AL,
+        i = q ? 14 : 11,
+        d = this.fl[q];
+      A.subVectors(t, k);
+      this.put(i, t, A, rp, A.length() / W.th);
+      B.subVectors(k, a);
+      this.put(i + 1, k, B, rp, B.length() / W.sh);
+      X2.crossVectors(d, UP);
+      if (X2.lengthSq() < 0.02) X2.copy(rp);
+      X2.normalize();
+      this.put(i + 2, a, C.crossVectors(X2, d), X2);
     }
+    const G = this.gun,
+      s = this.armed && !this.hidden ? 1 : 0;
+    X.crossVectors(G.d, G.u).normalize();
+    M.set(X.x * s, G.u.x * s, -G.d.x * s, G.p.x, X.y * s, G.u.y * s, -G.d.y * s, G.p.y, X.z * s, G.u.z * s, -G.d.z * s, G.p.z, 0, 0, 0, 1);
+    this.rig.gun.setMatrixAt(this.slot, M);
   }
   pose(dt: number) {
     const j = this.j,
@@ -292,7 +435,7 @@ export class Person {
       ft = this.ft.set(-Math.sin(ty), 0, -Math.cos(ty)),
       rt = this.rt2.set(Math.cos(ty), 0, -Math.sin(ty));
     const bob = -Math.cos(this.ph * TAU * 2) * lerp(0.014, 0.04, run) * w,
-      hp = (lerp(0.945, 0.56, c) - run * 0.045) * s + bob + Math.sin(t * 1.6) * 0.003;
+      hp = lerp(this.L.hip + 0.03, 0.56, c) - run * 0.045 + bob + Math.sin(t * 1.6) * 0.003;
     j.P.set(this.x, this.y + hp, this.z)
       .addScaledVector(r, Math.sin(this.ph * TAU) * 0.022 * w)
       .addScaledVector(f, -0.05 * c);
@@ -303,14 +446,14 @@ export class Person {
       .addScaledVector(rt, Math.sin(this.ph * TAU) * -0.02 * w + this.flinch * 0.12)
       .normalize();
     const S = this.sp;
-    j.C.copy(j.P).addScaledVector(S, 0.5 * s);
+    j.C.copy(j.P).addScaledVector(S, this.body.j.C.y - this.body.j.P.y);
     j.SL.copy(j.C)
       .addScaledVector(S, -0.065 * s)
-      .addScaledVector(rt, -0.192 * s)
+      .addScaledVector(rt, -this.L.sw)
       .addScaledVector(ft, a * 0.03);
     j.SR.copy(j.C)
       .addScaledVector(S, -0.065 * s)
-      .addScaledVector(rt, 0.192 * s);
+      .addScaledVector(rt, this.L.sw);
     // Зброя
     const G = this.gun,
       ap = this.aimPitch,
@@ -344,13 +487,14 @@ export class Person {
     if (this.reach) {
       B.copy(this.reach).addScaledVector(rt, 0.07);
     }
-    ik(j.SR, A.copy(B), 0.29 * s, 0.3 * s, X.copy(C), j.ER, j.HR);
+    if (!this.reach) B.addScaledVector(G.d, -0.075).addScaledVector(G.u, 0.03).addScaledVector(rt, 0.02);
+    ik(j.SR, A.copy(B), this.L.ua, this.L.fa, X.copy(C), j.ER, j.HR);
     if (this.reach)
       B.copy(this.reach)
         .addScaledVector(rt, -0.08)
         .addScaledVector(UP, Math.sin(t * 3) * 0.02);
     else {
-      B.copy(G.p).addScaledVector(G.d, 0.56).addScaledVector(G.u, -0.025);
+      B.copy(G.p).addScaledVector(G.d, 0.5).addScaledVector(G.u, -0.065).addScaledVector(rt, -0.045);
       if (R > 0) {
         const q = Math.sin(clamp(R) * PI * 2) ** 2;
         B.lerp(
@@ -360,17 +504,17 @@ export class Person {
       }
     }
     C.copy(rt).multiplyScalar(-0.55).addScaledVector(UP, -0.8);
-    ik(j.SL, A.copy(B), 0.29 * s, 0.3 * s, X.copy(C), j.EL, j.HL);
+    ik(j.SL, A.copy(B), this.L.ua, this.L.fa, X.copy(C), j.EL, j.HL);
     // Ноги
     const mx = sp > 0.05 ? this.vx / sp : f.x,
       mz = sp > 0.05 ? this.vz / sp : f.z,
       du = lerp(0.62, 0.4, run),
       SL = L * du;
     j.TL.copy(j.P)
-      .addScaledVector(r, -0.095 * s)
+      .addScaledVector(r, -this.L.hw)
       .addScaledVector(S, -0.05);
     j.TR.copy(j.P)
-      .addScaledVector(r, 0.095 * s)
+      .addScaledVector(r, this.L.hw)
       .addScaledVector(S, -0.05);
     for (const i of [0, 1]) {
       const q = (((this.ph + i * 0.5) % 1) + 1) % 1;
@@ -392,7 +536,7 @@ export class Person {
       }
       const sd = i ? 1 : -1,
         id = i ? -0.17 - c * 0.16 : 0.17 + c * 0.14;
-      A.set(this.x, this.y + 0.085 * s + lf * w + (i ? c * 0.04 * (1 - w) : 0), this.z).addScaledVector(
+      A.set(this.x, this.y + this.L.ank * 0.98 + lf * w + (i ? c * 0.04 * (1 - w) : 0), this.z).addScaledVector(
         r,
         sd * lerp(0.125, 0.085, w),
       );
@@ -400,7 +544,7 @@ export class Person {
       A.z += lerp(f.z * id, mz * o, w);
       C.copy(f).addScaledVector(r, sd * 0.16);
       const H = i ? j.TR : j.TL;
-      ik(H, B.copy(A), 0.43 * s, 0.43 * s, X.copy(C), i ? j.KR : j.KL, i ? j.AR : j.AL);
+      ik(H, B.copy(A), this.L.th, this.L.sh, X.copy(C), i ? j.KR : j.KL, i ? j.AR : j.AL);
       const yw = this.yaw - sd * 0.16,
         pt = tp * w - (i ? c * 0.7 * (1 - w) : 0);
       this.fl[i].set(-Math.sin(yw) * Math.cos(pt), Math.sin(pt), -Math.cos(yw) * Math.cos(pt));

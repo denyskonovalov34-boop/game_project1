@@ -210,7 +210,8 @@ h1 {
   display: none;
   max-width: 22em;
 }
-#nogl {
+#nogl,
+#nonet {
   max-width: 24em;
 }
 .diff {

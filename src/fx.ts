@@ -230,7 +230,7 @@ export class Fx {
     this.burn = I(new THREE.PlaneGeometry(1, 1), dm(T.scorch), 20);
     this.chips = I(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9 }), 320, true);
     this.cas = I(
-      new THREE.CylinderGeometry(0.0045, 0.005, 0.038, 7),
+      new THREE.CylinderGeometry(0.0034, 0.0042, 0.032, 10),
       new THREE.MeshStandardMaterial({ color: 0xc79a4a, metalness: 0.85, roughness: 0.34 }),
       40,
     );

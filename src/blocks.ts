@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Box, Space } from './space';
 import { clamp, rnd, rng } from './util';
-import { Surf } from './tex';
+import { Surf } from './assets';
 /** Стіни з блоків. Поки стіна ціла, вона виглядає суцільною: візерунок рахується від місця в стіні, а не від блока. */
 export interface Open {
   a: number;
@@ -51,14 +51,17 @@ const MAX = 5600,
   q0 = new THREE.Quaternion(),
   ax = new THREE.Vector3();
 
-export function wallMaterial(P: Surf, B: Surf, W: THREE.Texture) {
+export function wallMaterial(P: Surf, B: Surf, S: Surf, W: THREE.Texture, N: THREE.Texture) {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
   const U: any = {
     tP: { value: P.map },
     nP: { value: P.normalMap },
+    tS: { value: S.map },
+    nS: { value: S.normalMap },
     tB: { value: B.map },
     nB: { value: B.normalMap },
     tW: { value: W },
+    tN: { value: N },
   };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U);
@@ -74,20 +77,24 @@ export function wallMaterial(P: Surf, B: Surf, W: THREE.Texture) {
     s.fragmentShader = s.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\nuniform sampler2D tP,nP,tB,nB,tW;varying vec3 vH,vON,vT,vB;varying vec4 vD;
+        `#include <common>\nuniform sampler2D tP,nP,tS,nS,tB,nB,tW,tN;varying vec3 vH,vON,vT,vB;varying vec4 vD;
       vec3 gN;float gR;
-      vec3 outer(float st,vec2 uv,float y,out float k){ vec3 pl=texture2D(tP,uv*.42).rgb;float big=texture2D(tP,uv*.071+.37).r*.6+texture2D(tP,uv*.19).r*.4;float low=smoothstep(1.1,.05,y);k=smoothstep(.60,.585,big-low*.07);
-        vec3 c=vec3(.86,.86,.82);if(st<.5){c=mix(vec3(.15,.31,.46),c,smoothstep(.53,.545,y));}else if(st<1.5){k=1.;}else if(st<2.5)c=vec3(.74,.60,.36);else if(st<3.5)c=vec3(.80,.69,.45);else c=vec3(.42,.52,.50);
-        return pl*c*mix(.62,1.,smoothstep(0.,1.2,y+big*.8)); }`,
+      // Побілка поверх сирого тиньку, місцями відпала до цегли. k: де вже цегла.
+      vec3 outer(float st,vec2 uv,float y,vec3 pl,vec3 pw,out float k,out float rim){
+        float big=texture2D(tN,uv*.052+.37).r*.55+texture2D(tN,uv*.17).g*.45,low=smoothstep(1.3,.0,y),e=big-low*.1+(dot(pl,vec3(.33))-.36)*.16;
+        k=smoothstep(.275,.265,e);rim=smoothstep(.235,.273,e)*k;
+        vec3 c=vec3(1.5,1.49,1.42);if(st<.5){c=mix(vec3(.22,.50,.82),c,smoothstep(.525,.535,y+(pl.r-.4)*.05));}else if(st<1.5){k=1.;rim=0.;}else if(st<2.5)c=vec3(1.5,1.12,.62);else if(st<3.5)c=vec3(1.45,1.24,.86);else c=vec3(.78,1.0,.98);
+        float worn=smoothstep(.30,.62,texture2D(tN,uv*.31+.5).b*.5+big*.6);vec3 raw=pl*vec3(1.0,.95,.86);
+        return mix(raw,pw*c,.45+.55*worn)*mix(.55,1.,smoothstep(0.,.9,y+big*.7))*(.82+.36*texture2D(tN,vec2(uv.x*.8,uv.y*.07)).g); }`,
       )
       .replace(
         '#include <map_fragment>',
         `
-      vec2 uv=abs(vON.x)>.5?vH.zy:abs(vON.y)>.5?vH.xz:vH.xy; vec3 br=texture2D(tB,uv*.5).rgb; float o=vD.x<.5?vON.x:vD.x<1.5?-vON.x:vD.x<2.5?vON.z:-vON.z; float bk=1.; vec3 col=br; 
-      if(o>.5){ vec3 c=outer(vD.y,uv,vH.y,bk); col=mix(c,br,bk); }
-      else if(o<-.5){ float y=vH.y; if(vD.z<.5){ col=texture2D(tW,uv*.8).rgb; bk=0.; col*=smoothstep(.0,.3,y)*.4+.6; } else if(vD.z<1.5){ vec3 pl=texture2D(tP,uv*.42).rgb; col=pl*mix(vec3(.24,.44,.42),vec3(.80,.82,.76),smoothstep(1.49,1.5,y)); bk=0.; } }
-      float soot=clamp(vD.w*(.55+.9*texture2D(tP,uv*.09).r)*smoothstep(-.6,2.6,vH.y+(texture2D(tP,uv*.13).r-.7)*5.),0.,1.); col=mix(col,vec3(.018,.016,.015),soot*.93);
-      diffuseColor.rgb*=col; gN=mix(texture2D(nP,uv*.42).xyz,texture2D(nB,uv*.5).xyz,bk)*2.-1.; gR=mix(.93,.9,bk);`,
+      vec2 uv=abs(vON.x)>.5?vH.zy:abs(vON.y)>.5?vH.xz:vH.xy,up=uv*.625,ub=uv*.667; vec3 br=texture2D(tB,ub).rgb*1.25,pl=texture2D(tP,up).rgb,sm=texture2D(tS,uv*.4).rgb*.95; float wr=smoothstep(.43,.60,texture2D(tN,uv*.12+.2).g*.55+texture2D(tN,uv*.33+.6).b*.45+smoothstep(.9,.0,vH.y)*.10);vec3 pw=mix(sm,pl,wr); float o=vD.x<.5?vON.x:vD.x<1.5?-vON.x:vD.x<2.5?vON.z:-vON.z; float bk=1.,rim=0.; vec3 col=br;
+      if(o>.5){ vec3 c=outer(vD.y,uv,vH.y,pl,pw,bk,rim); col=mix(c,br*(1.-rim*.55),bk); }
+      else if(o<-.5){ float y=vH.y; if(vD.z<.5){ col=texture2D(tW,uv*.42).rgb*vec3(1.5,1.38,1.16); bk=0.; col*=smoothstep(.0,.35,y)*.4+.6; } else if(vD.z<1.5){ col=pw*mix(vec3(.40,.74,.66),vec3(1.2,1.2,1.1),smoothstep(1.49,1.5,y)); bk=0.; } }
+      float soot=clamp(vD.w*(.35+1.1*texture2D(tN,uv*.09).r)*smoothstep(-.6,2.6,vH.y+(texture2D(tN,uv*.13).g-.5)*3.5),0.,1.); col=mix(col,vec3(.016,.014,.013),soot*.93);
+      diffuseColor.rgb*=col; vec4 q1=mix(texture2D(nS,uv*.4),texture2D(nP,up),wr),q2=texture2D(nB,ub),qq=mix(q1,q2,bk); gN=vec3(qq.xy*2.-1.,0.); gN.z=sqrt(max(.05,1.-dot(gN.xy,gN.xy))); gR=mix(mix(.72,1.,q1.b),clamp(q2.b*1.35,.5,1.),bk);`,
       )
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gR;')
       .replace('#include <normal_fragment_maps>', 'normal=normalize(vT*gN.x+vB*gN.y+normal*gN.z);');

@@ -1,5 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
+import { air } from './air';
+import { A as AS, load, setAniso, std } from './assets';
 import { World } from './world';
 import { Post } from './post';
 import { Fx } from './fx';
@@ -8,8 +10,6 @@ import { Rig } from './people';
 import { Env, Nav, Soldier } from './ai';
 import { Hero, keys, mouse, opt, tapped } from './hero';
 import { Mission } from './mission';
-import { cloth, setAniso } from './tex';
-import { rifleWhole } from './models';
 import { cy, merge } from './world';
 import { $, ui } from './ui';
 import { deafen, ear, mix, music, musicTick, pauseAudio, setVol, snd, wake } from './audio';
@@ -74,6 +74,8 @@ export class Game {
   gunT = 4;
   chk = 0;
   env0!: THREE.Texture;
+  bake!: () => void;
+  baked = 0;
   ld = { x: 0, y: 0 };
   frames = 0;
   shadowI = 0;
@@ -96,11 +98,11 @@ export class Game {
     const s = this.scene,
       w = this.world;
     this.fx = new Fx(w, s);
-    const cu = cloth('ua');
-    this.ua = new Rig(s, 'ua', cu, 4);
+    const gm = std(AS.surf.enamel, { color: 0x1b1c1d, metalness: 0.35, map: null });
+    this.ua = new Rig(s, 'ua', gm, 4);
     yield 0.91;
-    this.ru = new Rig(s, 'ru', cloth('ru'), 26);
-    this.gun = new Gun(this.cam, cu, w.tex.metal);
+    this.ru = new Rig(s, 'ru', gm, 26);
+    this.gun = new Gun(this.cam);
     yield 0.94;
     this.hero = new Hero(this);
     const bag = (x: number, z: number) => ({ x, z });
@@ -183,7 +185,6 @@ export class Game {
     this.tubePick.rotation.y = 0.6;
     this.tubePick.visible = false;
     s.add(this.tubePick);
-    void rifleWhole;
     const sp = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: w.tex.glow,
@@ -228,11 +229,17 @@ export class Game {
     const pm = new THREE.PMREMGenerator(this.r),
       es = new THREE.Scene();
     es.add(w.sky.clone());
-    this.env0 = pm.fromScene(es, 0, 0.1, 10).texture;
-    s.environment = this.env0;
-    s.environmentIntensity = 0.55;
+    this.bake = () => {
+      const old = this.env0;
+      this.env0 = pm.fromScene(es, 0, 0.1, 10).texture;
+      s.environment = this.env0;
+      this.baked = w.dawn.value;
+      old?.dispose();
+    };
+    this.bake();
     yield 0.97;
     this.resize(true);
+    this.picture();
     this.mis.crew();
     this.place();
     this.gun.root.visible = false;
@@ -245,6 +252,11 @@ export class Game {
     this.fx.shards(q.x, q.y, q.z, q.r, 0x9fb7bd, 14);
     this.fx.shards(q.x, q.y, q.z, q.r, 0x7d8fa0, 9);
     snd.glass(q.x, q.z);
+  }
+  /** Авто саме знаходить рівновагу, «Легка» й «Повна» фіксують вибір гравця. */
+  picture() {
+    this.q = opt.q === 'low' ? 0.72 : 1;
+    this.post?.shade(opt.q !== 'low');
   }
   resize(force = false) {
     const W = innerWidth || 900,
@@ -766,7 +778,9 @@ export class Game {
     ear.z = this.cam.position.z;
     ear.yaw = Math.atan2(-this.cam.matrixWorld.elements[8] * -1, this.cam.matrixWorld.elements[10]);
     musicTick();
-    this.scene.environmentIntensity = lerp(0.55, 1.6, smooth(0, 0.8, w.dawn.value));
+    // Відбите світло неба перераховується, коли помітно посвітлішало
+    if (Math.abs(w.dawn.value - this.baked) > 0.07) this.bake();
+    this.scene.environmentIntensity = lerp(0.9, 1, smooth(0, 0.6, w.dawn.value));
     this.fadeV = damp(this.fadeV, this.fade, this.fade ? 14 : 1.5, dt);
     u.uT.value = this.t;
     u.uFade.value = this.fadeV;
@@ -774,7 +788,8 @@ export class Game {
     u.uDaze.value = clamp(h.daze);
     u.uAim.value = this.gun.ads * (this.cine ? 0 : 1);
     u.uDawn.value = w.dawn.value;
-    u.uExp.value = 2.2 - smooth(0.5, 1, w.dawn.value) * 1.1;
+    u.uExp.value = lerp(2.05, 1.12, smooth(0.1, 0.9, w.dawn.value));
+    u.uBar.value = damp(u.uBar.value, this.cine ? 1 : 0, 3, dt);
     if (this.state === 'play') {
       ui.tick(dt);
       ui.ammo(h.mag, h.ammo, h.nades, h.tubes, this.gun.which, this.gun.rel >= 0);
@@ -799,7 +814,19 @@ export class Game {
     this.post.render(dt);
   }
 }
-const G = new Game();
+const start = () => {
+  try {
+    return new Game();
+  } catch (e) {
+    // Немає WebGL: кажемо про це словами, а не порожнім екраном
+    $('load').hidden = true;
+    $('nogl').hidden = false;
+    $('play').hidden = true;
+    document.documentElement.classList.add('ready');
+    throw e;
+  }
+};
+const G = start();
 (window as any).__t = import.meta.env.MODE === 'test' ? { G, ui, keys, tapped, mouse, opt, THREE } : undefined;
 // ── Запуск і меню
 const DIFF = [
@@ -807,11 +834,29 @@ const DIFF = [
   ['Бій', 'так задумано'],
   ['Без пощади', 'одна черга, і все'],
 ];
+const PIC = [
+  ['low', 'Легка', 'для слабших комп’ютерів'],
+  ['auto', 'Авто', 'гра сама тримає плавність'],
+  ['full', 'Повна', 'найвища чіткість'],
+];
+const syncP = () =>
+  document.querySelectorAll<HTMLElement>('.pic').forEach((d) => {
+    d.innerHTML = `<span>Картинка</span><div role="group" aria-label="Картинка">${PIC.map((x) => `<button data-q="${x[0]}" aria-pressed="${opt.q === x[0]}">${x[1]}</button>`).join('')}</div><small>${PIC.find((x) => x[0] === opt.q)![2]}</small>`;
+  });
 const syncD = () =>
-  document.querySelectorAll<HTMLElement>('.diff').forEach((d) => {
+  document.querySelectorAll<HTMLElement>('.diff:not(.pic)').forEach((d) => {
     d.innerHTML = `<span>Складність</span><div role="group" aria-label="Складність">${DIFF.map((x, i) => `<button data-d="${i}" aria-pressed="${opt.diff === i}">${x[0]}</button>`).join('')}</div><small>${DIFF[opt.diff][1]}</small>`;
   });
 document.addEventListener('click', (e) => {
+  const p = (e.target as HTMLElement).closest<HTMLElement>('[data-q]');
+  if (p) {
+    opt.q = p.dataset.q!;
+    G.picture();
+    keep();
+    syncP();
+    wake();
+    snd.ui();
+  }
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-d]');
   if (b) {
     opt.diff = +b.dataset.d!;
@@ -822,6 +867,8 @@ document.addEventListener('click', (e) => {
     snd.ui();
   }
 });
+if (!PIC.some((x) => x[0] === opt.q)) opt.q = 'auto';
+syncP();
 syncD();
 $('play').onclick = () => {
   if (G.state !== 'title') return;
@@ -925,7 +972,8 @@ document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement) G.free = false;
   else if (G.state === 'play' && !G.free && !G.cine) G.pause();
 });
-const gen = G.boot(),
+let gen: Generator<number>;
+const bar = (v: number) => $('load').style.setProperty('--v', String(v)),
   step = () => {
     const t = performance.now();
     try {
@@ -935,7 +983,7 @@ const gen = G.boot(),
           ready();
           return;
         }
-        $('load').style.setProperty('--v', String(n.value));
+        bar(0.8 + (n.value as number) * 0.2);
       } while (performance.now() - t < 24);
     } catch (e) {
       console.error(e);
@@ -967,16 +1015,28 @@ function ready() {
       const f = n / acc;
       n = 0;
       acc = 0;
-      if (f < 46 && G.q > 0.5 && !document.hidden && G.t > 4) G.q = Math.max(0.5, G.q * 0.84);
+      if (opt.q === 'auto' && f < 46 && !document.hidden && G.t > 4) {
+        if (G.q < 0.8 && G.post.ao.enabled) G.post.shade(false);
+        else if (G.q > 0.5) G.q = Math.max(0.5, G.q * 0.86);
+      }
     }
   };
   requestAnimationFrame(loop);
 }
 if (matchMedia('(hover:none) and (pointer:coarse)').matches) document.documentElement.classList.add('touch');
-Promise.race([
+const fonts = Promise.race([
   Promise.all([document.fonts.load('700 54px Caveat', 'Ластівка'), document.fonts.load('700 90px Geo', 'ПРОДУКТИ')]),
   new Promise((r) => setTimeout(r, 2500)),
-])
-  .catch(() => {})
-  .then(() => requestAnimationFrame(step));
+]).catch(() => {});
+Promise.all([load((v) => bar(v * 0.8)), fonts])
+  .then(() => {
+    gen = G.boot();
+    requestAnimationFrame(step);
+  })
+  .catch((e) => {
+    console.error(e);
+    $('load').hidden = true;
+    $('nonet').hidden = false;
+    $('play').hidden = true;
+  });
 void TAU;
